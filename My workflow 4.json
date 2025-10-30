@@ -1,0 +1,719 @@
+{
+  "name": "My workflow 4",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "4016cac1-74bd-4594-9ef4-a3ea5642df2e",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -3392,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "startTime",
+              "name": "startTime",
+              "value": "={{ $now }}",
+              "type": "string"
+            },
+            {
+              "id": "runId",
+              "name": "runId",
+              "value": "={{ $workflow.id }}_{{ $now.toUnixInteger() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c8dcd828-773a-4ab1-aa76-dfc32d2a3a74",
+      "name": "Init Monitoring",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        -3168,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://tenders.go.ke/",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "55d403f1-f429-46b7-971c-39ce31b65908",
+      "name": "HTTP Request (with Retry)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2944,
+        -64
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.error }}",
+              "operation": "isEmpty"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "52ec2ae9-75a8-4b47-b18a-a4ffdb785505",
+      "name": "Check Success",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2720,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Advanced HTML parsing with better error handling\nconst html = $input.first().json.data || $input.first().json.body || '';\nconst tenders = [];\n\nif (!html || html.length < 100) {\n  return [{ json: { error: 'Empty or invalid HTML response', htmlLength: html.length } }];\n}\n\n// Parse table-based structure\nconst rowRegex = /<tr[^>]*>([\\s\\S]*?)<\\/tr>/gi;\nlet rowMatch;\nlet rowCount = 0;\n\nwhile ((rowMatch = rowRegex.exec(html)) !== null && rowCount < 200) {\n  rowCount++;\n  const rowHtml = rowMatch[1];\n  const cells = [];\n  \n  const cellRegex = /<td[^>]*>([\\s\\S]*?)<\\/td>/gi;\n  let cellMatch;\n  \n  while ((cellMatch = cellRegex.exec(rowHtml)) !== null) {\n    const cellText = cellMatch[1]\n      .replace(/<[^>]*>/g, '')\n      .replace(/&nbsp;/g, ' ')\n      .replace(/&amp;/g, '&')\n      .trim();\n    cells.push(cellText);\n  }\n  \n  // Extract link\n  const linkMatch = /<a[^>]*href=[\"']([^\"']*)[\"'][^>]*>/i.exec(rowHtml);\n  const link = linkMatch ? linkMatch[1] : '';\n  \n  // Generate unique tender ID from title + reference\n  const title = cells[0] || '';\n  const reference = cells[2] || '';\n  const tenderId = (title + reference).replace(/[^a-zA-Z0-9]/g, '').substring(0, 50);\n  \n  if (title.length > 10 && !title.toLowerCase().includes('title')) {\n    tenders.push({\n      tenderId: tenderId,\n      title: title,\n      description: cells[1] || '',\n      reference: reference,\n      category: cells[3] || '',\n      closingDate: cells[4] || '',\n      organization: cells[5] || '',\n      link: link.startsWith('http') ? link : `https://tenders.go.ke${link}`,\n      scrapedDate: new Date().toISOString(),\n      daysUntilClosing: calculateDaysRemaining(cells[4] || '')\n    });\n  }\n}\n\n// Helper function to calculate days remaining\nfunction calculateDaysRemaining(dateStr) {\n  if (!dateStr) return 999;\n  \n  try {\n    // Try parsing various date formats\n    const dateParts = dateStr.match(/(\\d{1,2})[-\\/](\\d{1,2})[-\\/](\\d{2,4})/);\n    if (dateParts) {\n      const day = parseInt(dateParts[1]);\n      const month = parseInt(dateParts[2]) - 1;\n      const year = dateParts[3].length === 2 ? 2000 + parseInt(dateParts[3]) : parseInt(dateParts[3]);\n      \n      const closingDate = new Date(year, month, day);\n      const today = new Date();\n      const diffTime = closingDate - today;\n      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));\n      \n      return diffDays > 0 ? diffDays : 0;\n    }\n  } catch (e) {\n    // If parsing fails, return high number so tender isn't filtered\n  }\n  \n  return 999;\n}\n\nif (tenders.length === 0) {\n  return [{ json: { \n    error: 'No tenders extracted', \n    rowsFound: rowCount,\n    htmlSample: html.substring(0, 500) \n  }}];\n}\n\nreturn tenders.map(tender => ({ json: tender }));"
+      },
+      "id": "628234b8-f559-4b5f-a871-5f3590c52356",
+      "name": "Parse HTML (Advanced)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2512,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.tenderId }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2ab4a5e-9857-4832-94b6-ce0c3b582212",
+      "name": "Filter Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2288,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "key": "=processed_{{ $json.tenderId }}",
+        "options": {}
+      },
+      "id": "7cb7837b-8434-47ac-b660-617c440e9ea6",
+      "name": "Check Duplicate",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -2064,
+        -64
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.value }}",
+              "operation": "isEmpty"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d3da4465-3f70-45bc-8336-d9f9f97e61af",
+      "name": "Is New Tender?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1840,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "companyProfile",
+              "name": "companyProfile",
+              "value": "We specialize in supplying steel and construction materials. We are interested in tenders related to building materials, construction supplies, infrastructure projects, and civil engineering works.",
+              "type": "string"
+            },
+            {
+              "id": "urgencyLevel",
+              "name": "urgencyLevel",
+              "value": "={{ $json.daysUntilClosing <= 3 ? 'HIGH' : $json.daysUntilClosing <= 7 ? 'MEDIUM' : 'LOW' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6a346e70-5eb0-44ed-89c3-95326b6aa0e4",
+      "name": "Enrich Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        -1632,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "messages": {
+          "values": [
+            {}
+          ]
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "34a051b3-6516-42a5-b90c-48f66874de30",
+      "name": "AI Analysis",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [
+        -1408,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.all();\nconst results = [];\n\nfor (const item of input) {\n  let aiResponse = item.json.response || item.json.output || item.json.text || '{}';\n  \n  let analysis;\n  try {\n    aiResponse = aiResponse.replace(/```json\\n?/g, '').replace(/```\\n?/g, '');\n    analysis = JSON.parse(aiResponse);\n  } catch (e) {\n    const jsonMatch = aiResponse.match(/\\{[^{}]*(?:\\{[^{}]*\\}[^{}]*)*\\}/);\n    if (jsonMatch) {\n      try {\n        analysis = JSON.parse(jsonMatch[0]);\n      } catch (e2) {\n        analysis = { \n          relevant: false, \n          relevanceScore: 0, \n          reasoning: 'Parse error',\n          keyRequirements: [],\n          estimatedValue: 'UNKNOWN',\n          competitionLevel: 'UNKNOWN',\n          winProbability: 0\n        };\n      }\n    } else {\n      analysis = { \n        relevant: false, \n        relevanceScore: 0, \n        reasoning: 'No valid response',\n        keyRequirements: [],\n        estimatedValue: 'UNKNOWN',\n        competitionLevel: 'UNKNOWN',\n        winProbability: 0\n      };\n    }\n  }\n  \n  // Calculate priority score (urgency + relevance + win probability)\n  const urgencyScore = item.json.urgencyLevel === 'HIGH' ? 40 : item.json.urgencyLevel === 'MEDIUM' ? 20 : 0;\n  const priorityScore = (analysis.relevanceScore || 0) * 0.4 + urgencyScore + (analysis.winProbability || 0) * 0.2;\n  \n  results.push({\n    json: {\n      ...item.json,\n      ...analysis,\n      priorityScore: Math.round(priorityScore)\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "5eddcbbe-18ce-475a-a8c6-3d2adcffe368",
+      "name": "Parse Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1184,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.relevant }}",
+              "value2": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f2b5c369-7a23-48a3-868e-31b0b85f0f7e",
+      "name": "Filter Relevant",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -960,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "sortFieldsUi": {
+          "sortField": [
+            {
+              "fieldName": "priorityScore",
+              "order": "descending"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b28ac1d0-1c1b-472b-93ad-f325be24f7b6",
+      "name": "Sort by Priority",
+      "type": "n8n-nodes-base.sort",
+      "typeVersion": 1,
+      "position": [
+        -752,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "allTenders",
+        "options": {}
+      },
+      "id": "c67a0fb2-4ee0-47a9-abbc-1035c2684e4d",
+      "name": "Aggregate",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        -528,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "messages": {
+          "values": [
+            {}
+          ]
+        },
+        "options": {}
+      },
+      "id": "8e9248d0-3e48-477a-a99a-609f9e23c0ab",
+      "name": "Generate Email",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [
+        -304,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first();\nlet response = input.json.response || input.json.output || input.json.text || '{}';\n\nresponse = response.replace(/```json\\n?/g, '').replace(/```\\n?/g, '');\n\nlet email;\ntry {\n  email = JSON.parse(response);\n} catch (e) {\n  const jsonMatch = response.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    try {\n      email = JSON.parse(jsonMatch[0]);\n    } catch (e2) {\n      email = {\n        subject: 'Daily Tender Summary - ' + new Date().toLocaleDateString('en-KE'),\n        body: response\n      };\n    }\n  } else {\n    email = {\n      subject: 'Daily Tender Summary - ' + new Date().toLocaleDateString('en-KE'),\n      body: response\n    };\n  }\n}\n\nreturn [{\n  json: {\n    subject: email.subject,\n    body: email.body,\n    tenderCount: input.json.allTenders ? input.json.allTenders.length : 0,\n    highUrgencyCount: input.json.allTenders ? input.json.allTenders.filter(t => t.urgencyLevel === 'HIGH').length : 0,\n    date: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "8dbf4832-17c4-4c88-9232-122a4c20c58f",
+      "name": "Parse Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "your-email@gmail.com",
+        "toEmail": "recipient@example.com",
+        "subject": "={{ $json.subject }}",
+        "options": {}
+      },
+      "id": "0c0a4853-a519-4b02-823b-9f065c0922d7",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        144,
+        -64
+      ],
+      "webhookId": "e1b0bcfc-df73-4f9c-b8b2-69331514b8db"
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "=processed_{{ $json.tenderId }}",
+        "value": "={{ $now }}",
+        "expire": true,
+        "ttl": 2592000
+      },
+      "id": "8cea4e6c-5a8e-4c12-9620-5a46c14beb59",
+      "name": "Mark as Processed",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -752,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "TenderLog",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $json.scrapedDate }}",
+            "TenderID": "={{ $json.tenderId }}",
+            "Title": "={{ $json.title }}",
+            "Organization": "={{ $json.organization }}",
+            "ClosingDate": "={{ $json.closingDate }}",
+            "DaysRemaining": "={{ $json.daysUntilClosing }}",
+            "Urgency": "={{ $json.urgencyLevel }}",
+            "Relevant": "={{ $json.relevant }}",
+            "RelevanceScore": "={{ $json.relevanceScore }}",
+            "PriorityScore": "={{ $json.priorityScore }}",
+            "WinProbability": "={{ $json.winProbability }}",
+            "EstimatedValue": "={{ $json.estimatedValue }}",
+            "Link": "={{ $json.link }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "3ca34787-9e6c-4e7a-ae6c-37ab89986dee",
+      "name": "Log to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        -960,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first();\nconst endTime = new Date();\nconst startTime = new Date(input.json.startTime);\nconst duration = (endTime - startTime) / 1000;\n\nreturn [{\n  json: {\n    runId: input.json.runId,\n    status: 'SUCCESS',\n    duration: duration,\n    tendersScraped: $('Parse HTML (Advanced)').all().length,\n    relevantTenders: $('Filter Relevant').all().length,\n    emailSent: true,\n    timestamp: endTime.toISOString()\n  }\n}];"
+      },
+      "id": "56ebd9e5-a122-443c-a754-0489f7e7608c",
+      "name": "Performance Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        368,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "PerformanceLog",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "id": "93484666-50e0-43dd-be3c-bd94ea95ae20",
+      "name": "Log Performance",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        576,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json.error || 'Unknown error';\nconst errorNode = $input.first().json.node || 'Unknown node';\n\nreturn [{\n  json: {\n    runId: $('Init Monitoring').first().json.runId,\n    status: 'FAILED',\n    error: error,\n    errorNode: errorNode,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "7e18cbc9-ca79-48be-963f-99d4d8988c3c",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2720,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "ErrorLog",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "id": "05b4e418-09a6-4747-8d31-4ca4a817381b",
+      "name": "Log Errors",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        -2512,
+        144
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Init Monitoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Monitoring": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request (with Retry)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request (with Retry)": {
+      "main": [
+        [
+          {
+            "node": "Check Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Success": {
+      "main": [
+        [
+          {
+            "node": "Parse HTML (Advanced)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse HTML (Advanced)": {
+      "main": [
+        [
+          {
+            "node": "Filter Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Valid": {
+      "main": [
+        [
+          {
+            "node": "Check Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Is New Tender?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is New Tender?": {
+      "main": [
+        [
+          {
+            "node": "Enrich Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Data": {
+      "main": [
+        [
+          {
+            "node": "AI Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Analysis": {
+      "main": [
+        [
+          {
+            "node": "Filter Relevant",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Relevant": {
+      "main": [
+        [
+          {
+            "node": "Sort by Priority",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Mark as Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort by Priority": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Generate Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Email": {
+      "main": [
+        [
+          {
+            "node": "Parse Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Email": {
+      "main": [
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email": {
+      "main": [
+        [
+          {
+            "node": "Performance Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Performance Metrics": {
+      "main": [
+        [
+          {
+            "node": "Log Performance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Log Errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2af473d572ddec58b4990eb3e655fb56875a91db9e2d0152d550af75e1d17db7"
+  },
+  "tags": []
+}
